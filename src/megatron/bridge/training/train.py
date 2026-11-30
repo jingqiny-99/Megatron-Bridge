@@ -56,7 +56,6 @@ from megatron.core.transformer.cuda_graphs import (
     CudaGraphManager,
     TECudaGraphHelper,
     VisionTECudaGraphHelper,
-    get_vision_cuda_graph_seq_length,
 )
 from megatron.core.transformer.cuda_graphs import (
     delete_cuda_graphs as delete_local_cuda_graphs,
@@ -117,6 +116,15 @@ from megatron.bridge.training.utils.train_utils import (
 from megatron.bridge.utils.common_utils import get_world_size_safe, print_rank_0
 from megatron.bridge.utils.cuda_graph import is_full_iteration_cuda_graph
 from megatron.bridge.utils.instantiate_utils import _resolve_target
+
+
+try:
+    from megatron.core.transformer.cuda_graphs import get_vision_te_cuda_graph_seq_length
+except ImportError:
+    # Earlier Megatron-Core versions expose the same TE vision helper under this name.
+    from megatron.core.transformer.cuda_graphs import (
+        get_vision_cuda_graph_seq_length as get_vision_te_cuda_graph_seq_length,
+    )
 
 
 # For Paged Stashing support
@@ -308,7 +316,7 @@ def train(
             if unwrapped is not None and hasattr(unwrapped, "vision_model") and unwrapped.vision_model is not None:
                 vision_model_config = unwrapped.vision_model.config
                 if vision_model_config.cuda_graph_impl == "transformer_engine":
-                    vision_seq_length = get_vision_cuda_graph_seq_length(vision_model_config)
+                    vision_seq_length = get_vision_te_cuda_graph_seq_length(vision_model_config)
                     _vision_cg_kwargs: dict[str, Any] = dict(
                         model=model,
                         vision_config=vision_model_config,
