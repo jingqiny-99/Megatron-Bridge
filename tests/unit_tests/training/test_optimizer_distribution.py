@@ -176,7 +176,12 @@ def test_model_setup_forwards_layerwise_layout(builder, name, layerwise, param_l
             _build_distributed_model(cfg, Mock())
             kwargs = model.provide_distributed_model.call_args.kwargs
     assert kwargs["use_layer_wise_distributed_optimizer"] is (name not in ("adam", "sgd"))
-    assert kwargs["use_layer_wise_param_layout"] is (True if param_layout is None else param_layout)
+    expected_padded = True if param_layout is None else param_layout
+    if builder and hasattr(MCoreOptimizerConfig, "layer_wise_param_layout"):
+        assert kwargs["layer_wise_param_layout"] == ("padded" if expected_padded else "compact")
+        assert "use_layer_wise_param_layout" not in kwargs
+    else:
+        assert kwargs["use_layer_wise_param_layout"] is expected_padded
 
 
 @pytest.mark.parametrize("name,layerwise", [("adam", False), ("muon", True)])
@@ -218,6 +223,46 @@ def test_mimo_setup_preserves_layout_override_with_core_optimizer_config(
     )
     assert build.call_args.kwargs["use_layer_wise_param_layout"] is expected_layout
     assert build.call_args.kwargs["use_layer_wise_distributed_optimizer"] is layerwise
+
+
+@pytest.mark.parametrize("padded", [False, True])
+def test_layerwise_optimizer_and_native_builder_agree(padded):
+    import inspect
+
+    from megatron.core.optimizer import OptimizerConfig as MCoreOptimizerConfig
+    from megatron.training.models.hybrid import HybridModelBuilder
+
+    from megatron.bridge.models.model_provider import build_distributed_models
+
+    optimizer = OptimizerConfig(optimizer="dist_muon", use_layer_wise_param_layout=padded)
+    optimizer.finalize()
+    config = Mock()
+    factory = config.get_builder_cls.return_value
+    build_distributed_models(config, Mock(), mixed_precision_wrapper=None, use_layer_wise_param_layout=padded)
+    kwargs = factory.return_value.build_distributed_models.call_args.kwargs
+    inspect.signature(HybridModelBuilder.build_distributed_models).bind_partial(None, **kwargs)
+    if hasattr(MCoreOptimizerConfig, "layer_wise_param_layout"):
+        assert (
+            kwargs["layer_wise_param_layout"]
+            == optimizer.layer_wise_param_layout
+            == ("padded" if padded else "compact")
+        )
+    else:
+        assert kwargs["use_layer_wise_param_layout"] is optimizer.use_layer_wise_param_layout is padded
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"layer_wise_param_layout": "compact", "use_layer_wise_param_layout": True},
+        {"layer_wise_param_layout": "other"},
+    ],
+)
+def test_builder_rejects_invalid_layout_options(kwargs):
+    from megatron.bridge.models.model_provider import build_distributed_models
+
+    with pytest.raises(ValueError, match="layout"):
+        build_distributed_models(Mock(), Mock(), **kwargs)
 
 
 def test_provider_forwards_layerwise_layout_to_get_model():
